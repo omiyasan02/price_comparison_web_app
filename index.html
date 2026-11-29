@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <!-- スマホで見やすくするための設定 -->
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>値段メモ帳</title>
+  <style>
+    body {
+      font-family: sans-serif;
+      max-width: 500px;
+      margin: 0 auto;
+      padding: 16px;
+      background: #f7f7f5;
+    }
+    h1 { font-size: 1.4em; }
+    form {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      background: white;
+      padding: 12px;
+      border-radius: 8px;
+    }
+    input, button {
+      font-size: 1em;
+      padding: 10px;
+      border: 1px solid #ccc;
+      border-radius: 6px;
+    }
+    button[type="submit"] {
+      background: #2a7a4b;
+      color: white;
+      border: none;
+    }
+    ul { list-style: none; padding: 0; }
+    li {
+      background: white;
+      margin: 8px 0;
+      padding: 10px 12px;
+      border-radius: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .price { font-weight: bold; }
+    .delete {
+      background: none;
+      border: none;
+      color: #c33;
+      padding: 4px 8px;
+    }
+  </style>
+</head>
+<body>
+  <h1>値段メモ帳</h1>
+
+  <!-- 入力フォーム -->
+  <form id="form">
+    <input id="item" placeholder="商品名（例：卵10個）" required>
+    <input id="store" placeholder="店（例：〇〇スーパー）" required>
+    <input id="price" type="number" placeholder="値段（円）" required>
+    <button type="submit">登録</button>
+  </form>
+
+  <!-- 登録した値段の一覧 -->
+  <ul id="list"></ul>
+
+  <script>
+    // ブラウザに保存するときの名前
+    const KEY = "price-memo";
+
+    // 保存済みのデータを読み込む（なければ空の配列）
+    let records = JSON.parse(localStorage.getItem(KEY) || "[]");
+
+    // データをブラウザに保存する
+    function save() {
+      localStorage.setItem(KEY, JSON.stringify(records));
+    }
+
+    // 一覧を画面に表示する
+    function render() {
+      const list = document.getElementById("list");
+      list.innerHTML = ""; // いったん空にしてから作り直す
+
+      records.forEach((r, i) => {
+        const li = document.createElement("li");
+        li.innerHTML = `
+          <span>${r.item}<br><small>${r.store}</small></span>
+          <span class="price">${r.price}円</span>
+          <button class="delete">削除</button>
+        `;
+        // 削除ボタンを押したら、その1件を消す
+        li.querySelector(".delete").onclick = () => {
+          records.splice(i, 1);
+          save();
+          render();
+        };
+        list.appendChild(li);
+      });
+    }
+
+    // 「登録」を押したときの処理
+    document.getElementById("form").onsubmit = (e) => {
+      e.preventDefault(); // ページの再読み込みを止める
+
+      records.push({
+        item: document.getElementById("item").value,
+        store: document.getElementById("store").value,
+        price: Number(document.getElementById("price").value),
+      });
+
+      save();
+      render();
+      e.target.reset(); // 入力欄を空にする
+    };
+
+    // 最初に一覧を表示
+    render();
+  </script>
+</body>
+</html>
