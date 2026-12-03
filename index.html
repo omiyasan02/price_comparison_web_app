@@ -8,115 +8,372 @@
   <style>
     body {
       font-family: sans-serif;
-      max-width: 500px;
+      max-width: 600px;
       margin: 0 auto;
       padding: 16px;
       background: #f7f7f5;
+      color: #222;
     }
-    h1 { font-size: 1.4em; }
+    h1 { font-size: 1.4em; margin: 0 0 12px; }
+
+    /* ---------- 登録フォーム ---------- */
+    details {
+      background: white;
+      border-radius: 8px;
+      padding: 12px;
+      margin-bottom: 20px;
+    }
+    summary { font-weight: bold; cursor: pointer; }
     form {
       display: flex;
       flex-direction: column;
       gap: 8px;
-      background: white;
-      padding: 12px;
-      border-radius: 8px;
+      margin-top: 12px;
     }
     input, button {
       font-size: 1em;
       padding: 10px;
       border: 1px solid #ccc;
       border-radius: 6px;
+      background: white;
     }
     button[type="submit"] {
       background: #2a7a4b;
       color: white;
       border: none;
     }
-    ul { list-style: none; padding: 0; }
-    li {
-      background: white;
-      margin: 8px 0;
-      padding: 10px 12px;
-      border-radius: 8px;
+    #preview {
+      max-width: 120px;
+      border-radius: 6px;
+      display: none;
+    }
+
+    /* ---------- 商品ごとの行 ---------- */
+    .group { margin-bottom: 24px; }
+    .group h2 {
+      font-size: 1.1em;
+      margin: 0 0 8px;
+    }
+    .group h2 small { color: #666; font-weight: normal; }
+
+    /* 横スクロールで並べる部分 */
+    .row {
       display: flex;
-      justify-content: space-between;
+      gap: 10px;
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      padding-bottom: 6px;
+    }
+    .card {
+      flex: 0 0 42%;          /* 1画面に2枚ちょっと見える幅 */
+      scroll-snap-align: start;
+      background: white;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 2px solid transparent;
+      position: relative;
+      cursor: pointer;
+    }
+    .card.cheapest { border-color: #e0532b; }
+    .card .photo {
+      width: 100%;
+      aspect-ratio: 3 / 4;
+      object-fit: cover;
+      display: block;
+      background: #ddd;
+    }
+    .card .nophoto {
+      width: 100%;
+      aspect-ratio: 3 / 4;
+      display: flex;
       align-items: center;
+      justify-content: center;
+      background: #e6e6e3;
+      color: #888;
+      font-size: 0.9em;
     }
-    .price { font-weight: bold; }
-    .delete {
-      background: none;
-      border: none;
-      color: #c33;
-      padding: 4px 8px;
+    .card .info { padding: 6px 8px; text-align: center; }
+    .card .price { font-weight: bold; font-size: 1.1em; }
+    .card .store { font-size: 0.9em; color: #444; }
+    .badge {
+      position: absolute;
+      top: 6px;
+      left: 6px;
+      background: #e0532b;
+      color: white;
+      font-size: 0.75em;
+      padding: 2px 6px;
+      border-radius: 4px;
     }
+
+    /* ---------- 写真を大きく見る画面 ---------- */
+    #viewer {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.85);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 16px;
+      color: white;
+    }
+    #viewer img { max-width: 100%; max-height: 70vh; border-radius: 6px; }
+    #viewer .buttons { display: flex; gap: 12px; }
+    #viewer .delete { background: #c33; color: white; border: none; }
+
+    .empty { color: #666; text-align: center; margin-top: 40px; }
   </style>
 </head>
 <body>
   <h1>値段メモ帳</h1>
 
-  <!-- 入力フォーム -->
-  <form id="form">
-    <input id="item" placeholder="商品名（例：卵10個）" required>
-    <input id="store" placeholder="店（例：〇〇スーパー）" required>
-    <input id="price" type="number" placeholder="値段（円）" required>
-    <button type="submit">登録</button>
-  </form>
+  <!-- 登録フォーム（押すと開く） -->
+  <details id="formBox">
+    <summary>＋ 値段を登録する</summary>
+    <form id="form">
+      <!-- list="itemNames" で、前に登録した商品名を候補に出す -->
+      <input id="item" list="itemNames" placeholder="商品名（例：じゃがりこ）" required>
+      <datalist id="itemNames"></datalist>
 
-  <!-- 登録した値段の一覧 -->
-  <ul id="list"></ul>
+      <input id="store" list="storeNames" placeholder="店（例：サンディ）" required>
+      <datalist id="storeNames"></datalist>
+
+      <input id="price" type="number" inputmode="numeric" placeholder="値段（円）" required>
+
+      <!-- accept="image/*" で画像だけ選べる。スマホでは「カメラ」か「写真から選ぶ」かを選べる -->
+      <input id="photo" type="file" accept="image/*">
+      <img id="preview" alt="">
+
+      <button type="submit">登録</button>
+    </form>
+  </details>
+
+  <!-- 商品ごとの一覧がここに入る -->
+  <div id="list"></div>
+
+  <!-- 写真を大きく見る画面 -->
+  <div id="viewer">
+    <img id="viewerImg" alt="">
+    <div id="viewerText"></div>
+    <div class="buttons">
+      <button id="viewerClose">閉じる</button>
+      <button id="viewerDelete" class="delete">削除</button>
+    </div>
+  </div>
 
   <script>
-    // ブラウザに保存するときの名前
-    const KEY = "price-memo";
+    // =========================================================
+    // データの保存場所：IndexedDB
+    // 写真は大きいので、localStorage（約5MBまで）ではなく
+    // たくさん保存できる IndexedDB というブラウザの保存場所を使う
+    // =========================================================
+    const DB_NAME = "price-memo-db";
+    const STORE = "records";
 
-    // 保存済みのデータを読み込む（なければ空の配列）
-    let records = JSON.parse(localStorage.getItem(KEY) || "[]");
-
-    // データをブラウザに保存する
-    function save() {
-      localStorage.setItem(KEY, JSON.stringify(records));
-    }
-
-    // 一覧を画面に表示する
-    function render() {
-      const list = document.getElementById("list");
-      list.innerHTML = ""; // いったん空にしてから作り直す
-
-      records.forEach((r, i) => {
-        const li = document.createElement("li");
-        li.innerHTML = `
-          <span>${r.item}<br><small>${r.store}</small></span>
-          <span class="price">${r.price}円</span>
-          <button class="delete">削除</button>
-        `;
-        // 削除ボタンを押したら、その1件を消す
-        li.querySelector(".delete").onclick = () => {
-          records.splice(i, 1);
-          save();
-          render();
+    // データベースを開く（初回はここで作られる）
+    function openDB() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          req.result.createObjectStore(STORE, { keyPath: "id", autoIncrement: true });
         };
-        list.appendChild(li);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
       });
     }
 
-    // 「登録」を押したときの処理
-    document.getElementById("form").onsubmit = (e) => {
-      e.preventDefault(); // ページの再読み込みを止める
-
-      records.push({
-        item: document.getElementById("item").value,
-        store: document.getElementById("store").value,
-        price: Number(document.getElementById("price").value),
+    // 1件追加・全件取得・1件削除の3つの関数
+    async function addRecord(record) {
+      const db = await openDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, "readwrite");
+        tx.objectStore(STORE).add(record);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
       });
+    }
+    async function getAllRecords() {
+      const db = await openDB();
+      return new Promise((resolve, reject) => {
+        const req = db.transaction(STORE).objectStore(STORE).getAll();
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+    async function deleteRecord(id) {
+      const db = await openDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, "readwrite");
+        tx.objectStore(STORE).delete(id);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+    }
 
-      save();
+    // 前のバージョン（localStorage）のデータがあれば引っ越す
+    async function migrateOldData() {
+      const old = JSON.parse(localStorage.getItem("price-memo") || "[]");
+      for (const r of old) {
+        await addRecord({ item: r.item, store: r.store, price: r.price, photo: null, date: Date.now() });
+      }
+      localStorage.removeItem("price-memo");
+    }
+
+    // =========================================================
+    // 写真を小さくする
+    // スマホの写真はそのままだと数MBあるので、長い辺を800pxに縮める
+    // =========================================================
+    async function shrinkPhoto(file) {
+      const img = await createImageBitmap(file);
+      const scale = Math.min(1, 800 / Math.max(img.width, img.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.75));
+    }
+
+    // =========================================================
+    // 画面に表示する
+    // =========================================================
+    let photoURLs = []; // 表示用に作った写真のURL（作り直す前に片付ける）
+
+    async function render() {
+      const records = await getAllRecords();
+      const list = document.getElementById("list");
+
+      // 前回の写真URLを片付けてから、一覧を空にする
+      photoURLs.forEach((u) => URL.revokeObjectURL(u));
+      photoURLs = [];
+      list.innerHTML = "";
+
+      if (records.length === 0) {
+        list.innerHTML = '<p class="empty">まだ登録がありません。<br>「＋ 値段を登録する」から追加してください。</p>';
+      }
+
+      // 商品名ごとにまとめる  例：{ "じゃがりこ": [記録, 記録], "食パン": [...] }
+      const groups = {};
+      for (const r of records) {
+        if (!groups[r.item]) groups[r.item] = [];
+        groups[r.item].push(r);
+      }
+
+      for (const [item, recs] of Object.entries(groups)) {
+        recs.sort((a, b) => a.price - b.price); // 安い順に並べる
+        const cheapest = recs[0].price;
+
+        const section = document.createElement("section");
+        section.className = "group";
+        section.innerHTML = `<h2>${escapeHTML(item)} <small>${recs.length}件・最安 ${cheapest}円</small></h2>`;
+
+        const row = document.createElement("div");
+        row.className = "row";
+
+        for (const r of recs) {
+          const card = document.createElement("div");
+          card.className = "card" + (r.price === cheapest ? " cheapest" : "");
+
+          let photoHTML = '<div class="nophoto">写真なし</div>';
+          let url = null;
+          if (r.photo) {
+            url = URL.createObjectURL(r.photo);
+            photoURLs.push(url);
+            photoHTML = `<img class="photo" src="${url}" alt="">`;
+          }
+
+          card.innerHTML = `
+            ${r.price === cheapest ? '<span class="badge">最安</span>' : ""}
+            ${photoHTML}
+            <div class="info">
+              <div class="price">${r.price}円</div>
+              <div class="store">${escapeHTML(r.store)}</div>
+            </div>
+          `;
+          card.onclick = () => openViewer(r, url);
+          row.appendChild(card);
+        }
+
+        section.appendChild(row);
+        list.appendChild(section);
+      }
+
+      // 入力候補（商品名・店名）を更新する
+      fillOptions("itemNames", records.map((r) => r.item));
+      fillOptions("storeNames", records.map((r) => r.store));
+    }
+
+    function fillOptions(id, names) {
+      const unique = [...new Set(names)];
+      document.getElementById(id).innerHTML =
+        unique.map((n) => `<option value="${escapeHTML(n)}">`).join("");
+    }
+
+    // 入力された文字に < や > があっても、HTMLとして解釈されないようにする
+    function escapeHTML(s) {
+      return String(s).replace(/[&<>"']/g, (c) =>
+        ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    // =========================================================
+    // 写真を大きく見る画面
+    // =========================================================
+    let viewingId = null;
+    function openViewer(r, url) {
+      viewingId = r.id;
+      const img = document.getElementById("viewerImg");
+      img.style.display = url ? "block" : "none";
+      if (url) img.src = url;
+      document.getElementById("viewerText").textContent =
+        `${r.item}｜${r.store}｜${r.price}円｜${new Date(r.date).toLocaleDateString()}`;
+      document.getElementById("viewer").style.display = "flex";
+    }
+    document.getElementById("viewerClose").onclick = () => {
+      document.getElementById("viewer").style.display = "none";
+    };
+    document.getElementById("viewerDelete").onclick = async () => {
+      if (!confirm("この記録を削除しますか？")) return;
+      await deleteRecord(viewingId);
+      document.getElementById("viewer").style.display = "none";
       render();
-      e.target.reset(); // 入力欄を空にする
     };
 
-    // 最初に一覧を表示
-    render();
+    // =========================================================
+    // 登録フォーム
+    // =========================================================
+    // 写真を選んだら、小さくプレビューを出す
+    document.getElementById("photo").onchange = (e) => {
+      const preview = document.getElementById("preview");
+      const file = e.target.files[0];
+      if (file) {
+        preview.src = URL.createObjectURL(file);
+        preview.style.display = "block";
+      } else {
+        preview.style.display = "none";
+      }
+    };
+
+    document.getElementById("form").onsubmit = async (e) => {
+      e.preventDefault(); // ページの再読み込みを止める
+      const file = document.getElementById("photo").files[0];
+
+      await addRecord({
+        item: document.getElementById("item").value.trim(),
+        store: document.getElementById("store").value.trim(),
+        price: Number(document.getElementById("price").value),
+        photo: file ? await shrinkPhoto(file) : null,
+        date: Date.now(),
+      });
+
+      e.target.reset(); // 入力欄を空にする
+      document.getElementById("preview").style.display = "none";
+      document.getElementById("formBox").open = false;
+      render();
+    };
+
+    // 最初に、古いデータを引っ越してから一覧を表示
+    migrateOldData().then(render);
   </script>
 </body>
 </html>
