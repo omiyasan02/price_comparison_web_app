@@ -132,6 +132,13 @@
     #viewer .delete { background: #c33; color: white; border: none; }
 
     .empty { color: #666; text-align: center; margin-top: 40px; }
+
+    /* ---------- バックアップ ---------- */
+    #backupBox { margin-top: 32px; }
+    #backupBox .buttons { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    #backupBox label { display: block; margin-top: 12px; }
+    #backupStatus { margin: 8px 0 0; color: #444; }
+    #backupStatus.warn { color: #c33; font-weight: bold; }
   </style>
 </head>
 <body>
@@ -160,6 +167,29 @@
 
   <!-- 商品ごとの一覧がここに入る -->
   <div id="list"></div>
+
+  <!-- バックアップ（押すと開く） -->
+  <details id="backupBox">
+    <summary>バックアップ</summary>
+    <p id="backupStatus"></p>
+
+    <!-- 書き出し -->
+    <div class="buttons">
+      <button id="shareBackup">共有で送る（ドライブ・LINEなど）</button>
+      <button id="downloadBackup">ダウンロード</button>
+    </div>
+
+    <!-- 読み込み -->
+    <label>読み込むときの方法：
+      <select id="importMode">
+        <option value="merge">足し合わせる（今のデータは残す）</option>
+        <option value="replace">入れ替える（今のデータは消える）</option>
+      </select>
+    </label>
+    <label>バックアップファイルを選ぶ：
+      <input id="importFile" type="file" accept=".json,application/json">
+    </label>
+  </details>
 
   <!-- 写真を大きく見る画面 -->
   <div id="viewer">
@@ -216,6 +246,17 @@
       return new Promise((resolve, reject) => {
         const tx = db.transaction(STORE, "readwrite");
         tx.objectStore(STORE).delete(id);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    // 全部消す（バックアップを「入れ替える」で読み込むときに使う）
+    async function clearRecords() {
+      const db = await openDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, "readwrite");
+        tx.objectStore(STORE).clear();
         tx.oncomplete = resolve;
         tx.onerror = () => reject(tx.error);
       });
@@ -390,8 +431,158 @@
       render();
     };
 
+    // =========================================================
+    // バックアップ
+    // データと写真を、JSONファイル1つにまとめて書き出す・読み込む
+    // 写真（Blob）はそのままJSONに入らないので、文字（Data URL）に変換して入れる
+    // =========================================================
+    const LAST_BACKUP_KEY = "price-memo-last-backup";
+
+    // 写真（Blob）→ 文字（Data URL）
+    function blobToDataURL(blob) {
+      return new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    // 文字（Data URL）→ 写真（Blob）
+    async function dataURLToBlob(dataURL) {
+      const res = await fetch(dataURL);
+      return res.blob();
+    }
+
+    // バックアップファイルを作る
+    async function makeBackupFile() {
+      const records = await getAllRecords();
+      const out = [];
+      for (const r of records) {
+        out.push({
+          item: r.item,
+          store: r.store,
+          price: r.price,
+          date: r.date,
+          photo: r.photo ? await blobToDataURL(r.photo) : null,
+        });
+      }
+      const data = {
+        app: "price-memo",     // このアプリのファイルだと分かる印
+        version: 1,            // 形式を変えたときに見分けるための番号
+        exportedAt: Date.now(),
+        records: out,
+      };
+      const today = new Date().toISOString().slice(0, 10).replaceAll("-", "");
+      return new File([JSON.stringify(data)], `price-memo-backup-${today}.json`, {
+        type: "application/json",
+      });
+    }
+
+    // 書き出しが終わったら、日時を覚えておく
+    function markBackedUp() {
+      localStorage.setItem(LAST_BACKUP_KEY, String(Date.now()));
+      showBackupStatus();
+    }
+
+    // 「共有で送る」：Androidの共有画面を出す（使えなければダウンロードにする）
+    document.getElementById("shareBackup").onclick = async () => {
+      const file = await makeBackupFile();
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file], title: "値段メモ帳のバックアップ" });
+          markBackedUp();
+        } catch (err) {
+          // 共有画面を閉じただけのときは何もしない
+          if (err.name !== "AbortError") alert("共有できませんでした：" + err.message);
+        }
+      } else {
+        alert("この端末では共有が使えないので、ダウンロードします。");
+        downloadFile(file);
+        markBackedUp();
+      }
+    };
+
+    // 「ダウンロード」：ダウンロードフォルダに保存する
+    document.getElementById("downloadBackup").onclick = async () => {
+      downloadFile(await makeBackupFile());
+      markBackedUp();
+    };
+
+    function downloadFile(file) {
+      const url = URL.createObjectURL(file);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = file.name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    // 読み込み
+    document.getElementById("importFile").onchange = async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      try {
+        const data = JSON.parse(await file.text());
+        if (data.app !== "price-memo" || !Array.isArray(data.records)) {
+          throw new Error("値段メモ帳のバックアップファイルではありません");
+        }
+
+        const mode = document.getElementById("importMode").value;
+        const message = mode === "replace"
+          ? `今のデータを全部消して、${data.records.length}件に入れ替えます。よろしいですか？`
+          : `${data.records.length}件を足し合わせます（同じ記録は二重にしません）。よろしいですか？`;
+        if (!confirm(message)) return;
+
+        // 足し合わせるときは、同じ記録を見分ける「目印」を作っておく
+        const key = (r) => `${r.item}|${r.store}|${r.price}|${r.date}`;
+        let existing = new Set();
+        if (mode === "replace") {
+          await clearRecords();
+        } else {
+          existing = new Set((await getAllRecords()).map(key));
+        }
+
+        let added = 0;
+        for (const r of data.records) {
+          if (existing.has(key(r))) continue; // もうある記録は飛ばす
+          await addRecord({
+            item: r.item,
+            store: r.store,
+            price: r.price,
+            date: r.date,
+            photo: r.photo ? await dataURLToBlob(r.photo) : null,
+          });
+          added++;
+        }
+        alert(`${added}件を読み込みました。`);
+        render();
+      } catch (err) {
+        alert("読み込めませんでした：" + err.message);
+      } finally {
+        e.target.value = ""; // 同じファイルをもう一度選べるようにする
+      }
+    };
+
+    // 「最後のバックアップから○日」を表示する
+    function showBackupStatus() {
+      const el = document.getElementById("backupStatus");
+      const last = Number(localStorage.getItem(LAST_BACKUP_KEY));
+      if (!last) {
+        el.textContent = "まだバックアップしていません。";
+        el.className = "warn";
+        return;
+      }
+      const days = Math.floor((Date.now() - last) / (24 * 60 * 60 * 1000));
+      el.textContent = days === 0
+        ? "今日バックアップしました。"
+        : `最後のバックアップから${days}日たっています。`;
+      el.className = days >= 7 ? "warn" : ""; // 1週間以上たったら赤くする
+    }
+
     // 最初に、古いデータを引っ越してから一覧を表示
     migrateOldData().then(render);
+    showBackupStatus();
   </script>
 </body>
 </html>
